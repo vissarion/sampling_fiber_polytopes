@@ -45,8 +45,8 @@ struct SecondaryOptOracle::Impl {
     int pd_ = 0;
     int rd_ = 0;
 
-    std::vector<std::vector<Field>> pointset;  // Cayley-augmented, m+d points
-    std::vector<int> mi;                       // [m, 1, ..., 1], d+1 entries
+    std::vector<std::vector<Field>> pointset;  // the m points of A, in R^d
+    std::vector<int> mi;                       // [m]: one support, no Cayley trick
     std::vector<int> proj;
 
     std::unique_ptr<HD> dets;
@@ -86,47 +86,24 @@ SecondaryOptOracle::SecondaryOptOracle(int d,
     std::sort(proj.begin(), proj.end());
     p_->proj = proj;
     p_->pd_ = static_cast<int>(proj.size());
-    p_->cd_ = 2 * d + 1;
-
-    // ---- secondary encoding: A, then d copies of the origin -----------------
-    // respol expresses Sigma(A) as a DEGENERATE RESULTANT. It offers no other
-    // way: read_pointset hardcodes CD=2*D+1 (parse_functions.h:116) and requires
-    // exactly d+1 supports (:124, exit(-1) at :130-135), and res_enum_d.cpp:130
-    // applies the Cayley trick unconditionally. The shipped
-    // secondary_examples/cube3.txt ("8 1 1 1" for d=3) is exactly this shape.
-    //
-    // With A_1 = A and A_2..A_{d+1} = {0}, the Minkowski sum is A itself, so
-    // regular mixed subdivisions of the sum are regular subdivisions of A. Every
-    // full-dimensional Cayley simplex must contain all d singleton pads (the only
-    // points with nonzero Cayley coordinates), leaving exactly d+1 points of A --
-    // a genuine cell of a triangulation of A. See DESIGN.md 3.
+    // ---- secondary encoding: the point set A itself, no Cayley trick --------
+    // Sigma(A) needs only the regular triangulations of the single point set A
+    // in R^d: lift A by the cost vector to R^{d+1} and read off the upper hull.
+    // respol's secondary mode does exactly this when CD = D+1 and A is the only
+    // support (mi = [m]); the Cayley trick belongs to the resultant case, where
+    // d+1 supports are combined into one configuration in R^{2d}.
+    p_->cd_ = d + 1;
     p_->mi.assign(1, m);
-    p_->mi.insert(p_->mi.end(), d, 1);
 
-    p_->pointset.reserve(m + d);
+    p_->pointset.reserve(m);
     for (const auto& pt : points) {
         std::vector<Field> q;
-        q.reserve(2 * d);
+        q.reserve(d);
         for (long long v : pt) q.emplace_back(v);
         p_->pointset.push_back(std::move(q));
     }
-    for (int j = 0; j < d; ++j)
-        p_->pointset.emplace_back(std::vector<Field>(d, Field(0)));
 
-    // ---- Cayley coordinates, inlined -----------------------------------------
-    // Mirrors cayley_trick (res_enum_functions.h:159-185) but WITHOUT its side
-    // effect: the original writes topcom_cayley.txt into the cwd at :188-190.
-    // Support 0 (A's m points) gets d zeros; the j-th pad gets e_{j-1}.
-    for (int i = 0; i < m; ++i)
-        p_->pointset[i].insert(p_->pointset[i].end(), d, Field(0));
-    for (int j = 0; j < d; ++j) {
-        std::vector<Field> cayley(d, Field(0));
-        cayley[j] = Field(1);
-        auto& q = p_->pointset[m + j];
-        q.insert(q.end(), cayley.begin(), cayley.end());
-    }
-
-    p_->rd_ = (m + d) - 2 * d - 1;  // == m - d - 1 == n
+    p_->rd_ = m - d - 1;
     if (p_->rd_ < 1)
         throw std::invalid_argument("m - d - 1 < 1: Sigma(A) is not full-dimensional");
 
@@ -202,7 +179,7 @@ bool SecondaryOptOracle::maximize(const std::vector<long long>& c,
     gkz_out.reserve(v.size());
     for (const Field& f : v) {
         // GKZ entries are integral: the /d! normalization is commented out
-        // (res_enum_functions.h:570-575), so these are un-normalized volumes.
+        // (res_enum_functions.h:576-581), so these are un-normalized volumes.
         const CGAL::Gmpq q = f;
         if (q.denominator() != 1)
             throw std::runtime_error("GKZ coordinate is not integral");

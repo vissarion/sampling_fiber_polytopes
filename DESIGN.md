@@ -69,7 +69,7 @@ structural, not stylistic.
 
 ## 3. Part A — the optimization oracle
 
-We wrap exactly one respol function (`res_enum_functions.h:839`):
+We wrap exactly one respol function (`res_enum_functions.h:846`):
 
 ```cpp
 template <class NT_> std::vector<NT_> compute_res_vertex2(
@@ -77,54 +77,58 @@ template <class NT_> std::vector<NT_> compute_res_vertex2(
 ```
 
 `nli` is the cost vector (a `CGAL::Cartesian_d<Gmpq>::Direction_d`); the return value is the GKZ
-vector maximizing it. `conf.polytope_type = 1` selects the secondary branch (`:529-536`).
+vector maximizing it. `conf.polytope_type = 1` selects the secondary branch (`:529-542`).
 
 **`Res` and `Pdets` are unused in the body** — in `:865-905` the only occurrences of the token
 `Res` are inside the debug string `"new Res vertex (up)"`. Both take empty dummies. This is
 precisely what keeps the n-dimensional hull out of memory.
 
-### Why the Cayley trick is still applied
+### No Cayley trick: Σ(A) is triangulated directly
 
-Mathematically `Σ(A)` needs a *single* point set; the Cayley trick belongs to resultants. respol
-offers no way to say that. `read_pointset` hardcodes `CD = 2*D+1` (`parse_functions.h:116`) and
-**requires exactly d+1 supports**, looping `for(i=0;i<d+1;++i)` at `:124` and calling `exit(-1)` at
-`:130-135` otherwise; `res_enum_d.cpp:130` then calls `cayley_trick` unconditionally, even under
-`-s` (the block at `:133-146` that would have skipped it is commented out). The shipped
-`secondary_examples/cube3.txt`, whose second line is `8 1 1 1` for `d = 3`, confirms this is the
-intended usage.
-
-So we encode `Σ(A)` as a **degenerate resultant**:
+`Σ(A)` needs a *single* point set: lift `A ⊂ ℝ^d` by the cost vector to `ℝ^{d+1}` and read the
+GKZ vector off the upper hull. The Cayley trick belongs to resultants, where `d+1` supports are
+combined into one configuration in `ℝ^{2d}`. We call respol in this direct form:
 
 | quantity | value |
 |---|---|
-| `pointset` | the `m` points of `A`, followed by `d` copies of the origin |
-| `mi` | `[m, 1, 1, …, 1]` (d+1 entries) |
+| `pointset` | the `m` points of `A`, unchanged |
+| `mi` | `[m]` (one support) |
 | `proj` | `[0 … m−1]` (kept *settable*, see §8) |
-| `D`, `CD`, `PD` | `d`, `2d+1`, `m` |
-| `RD` | `(m+d) − 2d − 1 = m − d − 1 = n` ✓ |
+| `D`, `CD`, `PD` | `d`, `d+1`, `m` |
+| `RD` | `m − d − 1 = n` |
 
-then Cayley coordinates are appended (support 0 → zeros, support j → `e_{j−1}`).
+`proj` covers every point, so respol's static triangulation is empty and `compute_res_vertex2`
+triangulates the `m` lifted points from scratch in `ℝ^{d+1}`. Each upper facet has `d+1` points,
+which is the `s.size() < CD` triangulation test with `CD = d+1`. Its `homogeneous_determinant` is
+`±` the normalized volume of the cell.
 
-**Why this is correct.** With `A₁ = A` and `A₂ = … = A_{d+1} = {0}`, the Minkowski sum is `A`
-itself, so regular *mixed* subdivisions of the sum are exactly regular subdivisions of `A`. Every
-full-dimensional Cayley simplex must contain all `d` singleton pads — they are the only points with
-nonzero Cayley coordinates — leaving exactly `d+1` points of `A`, which is a genuine cell of a
-triangulation of `A`, and whose `det` is its normalized volume. Hence `project_upper_hull_r`'s
-secondary branch, which sums `det` into each `A`-vertex of each upper simplex, yields precisely the
-GKZ vector.
+**respol changes this relies on** (respol working tree, 2026-11-16, not yet committed):
+- `read_pointset(..., cayley)` reads one support when `cayley` is false and sets `CD = D+1`
+  (`parse_functions.h`).
+- `res_enum_d -s` skips `cayley_trick` and sets `RD = n − D − 1`. This restores the branch that
+  had been commented out (`res_enum_d.cpp`).
+- `secondary_examples/{cube3,simple}.txt` are in the one-support format (no origin pads).
+- **Sign fix:** the secondary branch of `project_upper_hull_r` adds `|det|`, not `det`
+  (`res_enum_functions.h:529-542`). The orientation sign depends on the lifted dimension. With
+  the Cayley encoding (lifted dimension `2d+1`) it was always positive. Directly, it is negative
+  for `d = 3`: GKZ vectors came out negated, the oracle returned minimizers, and `res_enum_d -s`
+  found 24 of the 3-cube's 74 vertices.
 
-**Known inefficiency, accepted.** This triangulates `m+d` points in dimension `2d+1` where the
-mathematics needs only `m` points in dimension `d+1` — mild at `d=2` (5 vs 3), meaningful at `d=5`
-(11 vs 6). A non-Cayley entry point would be a worthwhile upstream contribution to respol, but
-would require modifying it, so it is out of scope.
+**History.** Until 2026-11-16 we encoded `Σ(A)` as a degenerate resultant: `A` plus `d` copies
+of the origin, `mi = [m,1,…,1]`, and Cayley coordinates appended. That configuration has
+`m+d` points in `ℝ^{2d+1}`, and the encoding is correct: every Cayley simplex contains all `d`
+pads, and its determinant is block-triangular with value `det` of the `A`-cell. We used it only
+because respol's reader required `d+1` supports (`CD = 2*D+1`) and the driver applied
+`cayley_trick` unconditionally.
 
-We re-implement `cayley_trick`'s ~10 lines in our wrapper (mirroring `:159-185`) — **not** to avoid
-the Cayley trick, which we need, but because the original writes `topcom_cayley.txt` into the
-current directory at `:188-190`.
+Both encodings return identical GKZ vectors: on 3,000 random queries per run for
+`(d,m) ∈ {(2,30),(2,100),(3,30),(4,20),(5,15),(6,14)}`, and on every regular triangulation of
+25 configurations listed by TOPCOM (`scripts/validate_topcom.py`). The direct encoding is
+3.1–3.7× faster at `d = 2,3`, 5.8× at `d = 4`, 9.1× at `d = 5` and 31× at `d = 6`.
 
 ### Two numerical facts that shape everything downstream
 
-1. **GKZ vectors are integers.** The `/d!` normalization is commented out (`:570-575`), so entries
+1. **GKZ vectors are integers.** The `/d!` normalization is commented out (`:576-581`), so entries
    are un-normalized volumes. Integer input gives integer output — exactly representable in
    `double` while `V_norm ≲ 2⁴⁰`, and exactly comparable in `int64` arithmetic for certificates.
 2. **Degenerate liftings return an empty vector** (`:518-527`), when the induced regular

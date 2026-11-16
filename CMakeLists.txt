@@ -38,5 +38,10 @@ target_include_directories(secpoly_core INTERFACE
                            ${VOLESTI_ROOT}/external)
 target_link_libraries(secpoly_core INTERFACE secpoly::eigen)
 
+# --- tools ------------------------------------------------------------------
+# gkz_query: batch oracle queries, used by scripts/validate_topcom.py.
+add_executable(gkz_query tools/gkz_query.cpp)
+target_link_libraries(gkz_query PRIVATE secpoly_optoracle)
+
 enable_testing()
 add_subdirectory(test)

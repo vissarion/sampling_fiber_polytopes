@@ -73,8 +73,32 @@ Two constraints are enforced by the tests rather than by convention. The header
 isolated behind a facade whose public header contains no `CGAL`. The include directories of
 `respol` must be given in the order used by its own build, with `patches/include` first;
 otherwise the unpatched `CGAL/Kernel_d/Point_d.h` is found and compilation fails inside `respol`
-with errors about a missing member `set_index`. Neither `respol` nor `volesti` is modified by
-this project.
+with errors about a missing member `set_index`. `volesti` is used unmodified. `respol` must
+include its direct secondary mode (one point set, no Cayley trick; see `DESIGN.md` §3).
+
+### Validation against TOPCOM
+
+`scripts/validate_topcom.py` checks the optimization oracle against
+[TOPCOM](https://github.com/LiamMcAllisterGroup/topcom) on 25 point configurations. For every
+regular triangulation, TOPCOM gives a height vector in its secondary cone, and the oracle must
+return exactly that triangulation's GKZ vector. It also checks random cost vectors, and
+optionally checks that `respol`'s full enumeration (`res_enum_d -s`) finds as many vertices as
+TOPCOM finds regular triangulations:
+
+```
+$ make gkz_query
+$ python3 ../scripts/validate_topcom.py --topcom /path/to/topcom/src \
+      --gkz-query ./gkz_query --respol /path/to/res_enum_d
+```
+
+To compile TOPCOM without a system `cddlib`, build `cddlib` into a prefix, apply the Debian
+patches `dont-build-libraries.patch` and `cytools.patch`, and put `cddlib` last on the link
+line:
+
+```
+$ ./configure --prefix=$P CPPFLAGS="-I$P/include/cddlib" LDFLAGS="-L$P/lib"
+$ make LIBS="-L$P/lib -lcddgmp -lgmpxx -lgmp"
+```
 
 ## Use
 

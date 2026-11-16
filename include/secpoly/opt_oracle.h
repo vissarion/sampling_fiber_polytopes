@@ -23,7 +23,7 @@ namespace secpoly {
 /// vector is a vertex of Sigma(A) whenever c induces a genuine triangulation.
 ///
 /// Coordinates are integral throughout: respol's `/d!` normalization is commented
-/// out (res_enum_functions.h:570-575), so GKZ entries are un-normalized volumes.
+/// out (res_enum_functions.h:576-581), so GKZ entries are un-normalized volumes.
 class SecondaryOptOracle {
 public:
     /// \param d      ambient dimension of the point configuration
