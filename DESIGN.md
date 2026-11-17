@@ -310,10 +310,49 @@ scratch — and the ball walk issues on the order of `10⁶` queries. FW keeps e
 memory profile while reusing work across queries.
 
 The honest trade: **FW is finite but worst-case exponential; the polynomiality claim rests on the
-ellipsoid variant.** We therefore ship the ellipsoid oracle too, as a validation-only reference that
-must agree with FW on every non-ambiguous query on small instances. GLS make the same
-theory-versus-practice point in their own preface: the ellipsoid method "has not proved to be
-competitive with the simplex method in practice."
+ellipsoid variant.** An ellipsoid reference oracle was planned for validation but is **not
+implemented**; no code or result relies on one. GLS make the same theory-versus-practice point in
+their own preface: the ellipsoid method "has not proved to be competitive with the simplex method in
+practice."
+
+### 4.11 Wolfe's minimum-norm point replaces away-step Frank–Wolfe (2026-11-17)
+
+The first pilot at flagship scale (30-gon, n = 27) showed that away-step FW does not certify
+*interior* points: it hit the 500-iteration cap on about 100% of the queries that reached it, with a
+tolerance of 1e-2 as with 1e-7, and with 3000 iterations as with 500. A capped query is Ambiguous, and
+Ambiguous is accepted (§6), so in effect a point was accepted whenever the cached cuts did not exclude
+it: **the chain sampled the outer approximation of Σ(A) given by the cut cache**, not Σ(A). Small
+instances, where the old tests run, never showed it.
+
+The membership test now uses Wolfe's minimum-norm-point algorithm (`Tolerances::method = 1`, the
+default; `method = 0` keeps away-step FW for the ablation). It computes the same projection with the
+same oracle as its linear minimization step, but keeps a *corral* of at most n+1 affinely independent
+atoms and replaces the iterate by the exact affine minimizer of the corral (a (k+1)×(k+1) KKT solve),
+moving back to the corral's hull and dropping atoms when that minimizer is not a convex combination.
+It terminates finitely, and an interior point is certified as soon as the corral surrounds it. The
+separation test is unchanged: every oracle answer is tested exactly (§4.3), so OUTSIDE remains an
+unconditional proof. On the 30-gon: 0 capped and 0 ambiguous queries, about 50–100 iterations each.
+
+Two details matter:
+- **The lazy rule** is the one of §4.8: a cached atom replaces an oracle call only if it also shows
+  that no hyperplane with the current normal can separate y. Using any improving cached atom instead
+  makes far-outside points (the ball walk's step-size tuning) grind through the whole cache.
+- **The tolerance is relative**: `membership_tol` is multiplied by the body's scale (the largest
+  distance of a bootstrap vertex from the chart origin), so it means the same for the 30-gon, whose
+  GKZ coordinates are in the thousands, as for A = {1,2,4,6}.
+
+**Rounding** (`SeparationOracle::set_transform`, y = T z) is available, but it is not the lever:
+covariances of short chains do not converge, and the covariance of oracle vertices for random
+directions shows that the 30-gon's Σ(A) is not elongated (square-root condition number about 3).
+
+**The atom cache is bounded** (`Tolerances::max_atoms`, default 4096). The lazy step scans every
+cached atom on every iteration, so with an unbounded cache a long chain slows down as it meets new
+vertices; on a random configuration with d = 3, m = 25 that is about 0.8 new vertices per step. When
+the cache is full, the least recently used atom is overwritten in place. Bootstrap atoms are never
+evicted, and neither is any atom used in the current query: each query opens an epoch and marks
+the warm-start corral, and only atoms with an older stamp can be evicted. So no index held by a
+corral or an active set is ever invalidated. Eviction loses a shortcut, never correctness.
+`distinct_vertices()` counts every vertex met, via 64-bit hashes.
 
 ---
 

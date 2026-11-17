@@ -43,5 +43,9 @@ target_link_libraries(secpoly_core INTERFACE secpoly::eigen)
 add_executable(gkz_query tools/gkz_query.cpp)
 target_link_libraries(gkz_query PRIVATE secpoly_optoracle)
 
+# sample_run: one instrumented chain, the driver of EXPERIMENTS_PLAN.md.
+add_executable(sample_run tools/sample_run.cpp)
+target_link_libraries(sample_run PRIVATE secpoly_optoracle secpoly_core)
+
 enable_testing()
 add_subdirectory(test)

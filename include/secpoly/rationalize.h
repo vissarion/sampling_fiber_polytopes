@@ -23,6 +23,25 @@ namespace secpoly {
 /// int64 dot products against GKZ coordinates bounded by V_norm.
 inline constexpr int kDefaultCostBits = 50;
 
+/// Largest cost bit width for which every exact_dot(c, x) with |x_i| <= V_norm
+/// over m coordinates stays inside int64: m * 2^bits * V_norm < 2^61, leaving
+/// one more bit for the degeneracy perturbation of maximize_robust() (at most
+/// 2^-12 of max|c|) and one for the comparison against an integral query point.
+///
+/// Large coordinates (e.g. the 30-gon (i, i^2), V_norm ~ 2^13) otherwise overflow
+/// at the default 2^50, which the overflow check turns into a crash. Fewer bits
+/// only coarsen the rounded direction (relative error 2^-bits), which never
+/// affects validity of a certificate, only the Frank-Wolfe rate.
+inline int safe_cost_bits(long long v_norm, int m) {
+    const double need = std::log2(static_cast<double>(std::max<long long>(1, v_norm))) +
+                        std::log2(static_cast<double>(std::max(1, m)));
+    const int b = static_cast<int>(std::floor(61.0 - need));
+    if (b < 20)
+        throw std::overflow_error("configuration too large for int64 certificates "
+                                  "(V_norm * m > 2^41)");
+    return std::min(kDefaultCostBits, b);
+}
+
 /// Convert a real cost direction into an integral one.
 ///
 /// Integer lifts keep every determinant respol computes integral, which is by far

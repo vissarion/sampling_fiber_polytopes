@@ -50,7 +50,8 @@ inline BootstrapResult bootstrap(const SecondaryOptOracle& oracle,
 
     auto call = [&](const VecX& dir_intrinsic, IVec& gkz) -> bool {
         const VecX c_ambient = hull.U() * dir_intrinsic;
-        const IVec c = rationalize(c_ambient, hull);
+        const IVec c = rationalize(c_ambient, hull,
+                                   safe_cost_bits(oracle.normalized_volume(), m));
         if (is_zero(c)) return false;
         IVec used;
         const bool ok = oracle.maximize_robust(c, gkz, used);

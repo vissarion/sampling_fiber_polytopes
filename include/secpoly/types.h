@@ -2,6 +2,7 @@
 #define SECPOLY_TYPES_H
 
 #include <Eigen/Dense>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -51,6 +52,50 @@ struct Tolerances {
     /// utterly negligible next to MCMC error.
     NT membership_tol = 1e-7;
     int max_fw_iters  = 500;
+
+    /// Ablation switches (EXPERIMENTS_PLAN.md E4). Both default to on; turning
+    /// either off never affects correctness, only the number of oracle calls.
+    bool lazy       = true;   ///< try cached atoms before calling the oracle
+    bool away_steps = true;   ///< away-step Frank-Wolfe instead of forward-only
+
+    /// Projection algorithm behind the membership test:
+    ///   1 = Wolfe's minimum-norm-point algorithm (default): exact affine
+    ///       minimizers over a corral of <= n+1 atoms, finite termination; an
+    ///       interior point is certified once n+1 atoms surround it;
+    ///   0 = (away-step) Frank-Wolfe, kept for the ablation. Measured on the
+    ///       30-gon (n = 27): it hits max_fw_iters on ~100% of queries, and
+    ///       capped queries are accepted, so the chain samples an outer
+    ///       approximation of Sigma(A). Do not use it for production runs.
+    int method = 1;
+
+    /// Start Wolfe's algorithm from the corral of the previous query instead of
+    /// the nearest bootstrap vertex. Consecutive queries of a walk are close, so
+    /// that corral nearly surrounds the new point. Any convex combination of
+    /// known vertices is a valid start, so this affects cost only.
+    bool warm_start = true;
+
+    /// Capacity of the atom cache (cached GKZ vertices used by the lazy step);
+    /// 0 = unbounded. The lazy step scans the whole cache once per iteration, so
+    /// an unbounded cache makes a long chain slow down as it discovers vertices
+    /// (measured: 52k atoms after 10 min on random-25-3-1, ~0.8 new vertices per
+    /// step). When full, the least recently used atom is replaced; the bootstrap
+    /// atoms and the atoms of the current corral are never evicted. Eviction only
+    /// loses a shortcut, never correctness: every cached atom is a genuine vertex.
+    std::size_t max_atoms = 4096;
+};
+
+/// Counters of one SeparationOracle, cumulative over all queries.
+struct SeparationStats {
+    std::size_t queries     = 0;  ///< calls to separate()
+    std::size_t box_outside = 0;  ///< answered OUTSIDE by the ambient box (layer 0)
+    std::size_t cut_outside = 0;  ///< answered OUTSIDE by a cached cut (layer 1)
+    std::size_t fw_queries  = 0;  ///< reached Frank-Wolfe (layer 2)
+    std::size_t fw_iters    = 0;  ///< Frank-Wolfe iterations, summed
+    std::size_t fw_iters_max = 0; ///< largest number of iterations of one query
+    std::size_t fw_outside  = 0;  ///< Frank-Wolfe verdicts, by kind
+    std::size_t fw_inside   = 0;
+    std::size_t fw_ambiguous = 0; ///< includes iteration-cap hits
+    std::size_t fw_cap_hits = 0;  ///< queries that exhausted max_fw_iters
 };
 
 }  // namespace secpoly
