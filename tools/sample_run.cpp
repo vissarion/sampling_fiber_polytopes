@@ -111,9 +111,24 @@ std::string jnum(double x) {
     return buf;
 }
 
-/// min and median ESS over the rows of S (n x N).
-std::pair<double, double> ess_summary(const MatX& S) {
-    if (S.cols() < 8) return {0, 0};
+/// Largest 2^a 3^b 5^c <= N (N >= 1).
+long smooth_floor(long N) {
+    long best = 1;
+    for (long p2 = 1; p2 <= N; p2 *= 2)
+        for (long p3 = p2; p3 <= N; p3 *= 3)
+            for (long p5 = p3; p5 <= N; p5 *= 5) best = std::max(best, p5);
+    return best;
+}
+
+/// min and median ESS over the rows of S (n x N), computed on the first
+/// smooth_floor(N) samples. volesti's effective_sample_size runs an FFT of
+/// length exactly 2N (VOLESTI_ISSUES.md P9), which is O(N p) for a large prime
+/// factor p of N: measured 64 s at N = 431,500 = 500 * 863 vs 3 s at 432,000
+/// (d = 48), and > 7 h at the prime N = 208,501. A 5-smooth length keeps it
+/// O(N log N); the samples dropped are < 3 % of the chain at N > 1000.
+std::pair<double, double> ess_summary(const MatX& S_all) {
+    if (S_all.cols() < 8) return {0, 0};
+    const MatX S = S_all.leftCols(smooth_floor(S_all.cols()));
     unsigned int min_ess = 0;
     const VecX ess = effective_sample_size<double, VecX, MatX>(S, min_ess);
     std::vector<double> v(ess.data(), ess.data() + ess.size());
@@ -331,6 +346,10 @@ int main(int argc, char** argv) {
     long steps = 0;
     bool hit_time = false, hit_ess = false;
     double ess_min = 0, ess_med = 0;
+    // time spent in ESS checks: excluded from walk_seconds (it is diagnostics,
+    // not sampling), but counted against the time limit
+    double ess_check_seconds = 0;
+    long ess_checks = 0;
 
     const auto t_walk = Clock::now();
     auto run = [&](auto& walk) {
@@ -342,6 +361,9 @@ int main(int argc, char** argv) {
             if (time_limit > 0 && seconds_since(t_walk) > time_limit) { hit_time = true; return; }
         }
         const long batch = 500;
+        // ESS checks on a geometric schedule (every 5 % of growth, at least 500
+        // samples apart): O(log N) checks instead of N / 500
+        long next_check = batch;
         while (stored < max_samples) {
             const long target = std::min(max_samples, stored + batch);
             if (S.cols() < target) S.conservativeResize(n, std::max<long>(target, 2 * S.cols()));
@@ -355,10 +377,14 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            if (target_ess > 0) {
+            if (target_ess > 0 && stored >= next_check) {
+                const auto t_e = Clock::now();
                 const auto e = ess_summary(S.leftCols(stored));
-                std::fprintf(stderr, "[sample_run] %ld samples, %.1f s, min ESS %.1f\n",
-                             stored, seconds_since(t_walk), e.first);
+                ess_check_seconds += seconds_since(t_e);
+                ++ess_checks;
+                next_check = std::max(stored + batch, static_cast<long>(1.05 * static_cast<double>(stored)));
+                std::fprintf(stderr, "[sample_run] %ld samples, %.1f s (ESS checks %.1f s), min ESS %.1f\n",
+                             stored, seconds_since(t_walk), ess_check_seconds, e.first);
                 if (e.first >= target_ess) { hit_ess = true; return; }
             }
         }
@@ -375,7 +401,7 @@ int main(int argc, char** argv) {
         RDHRWalk::Walk<Body, RNGType> walk(body, p, rng);
         run(walk);
     }
-    const double walk_seconds = seconds_since(t_walk);
+    const double walk_seconds = seconds_since(t_walk) - ess_check_seconds;
     S.conservativeResize(n, stored);
     {
         const auto e = ess_summary(S);
@@ -427,6 +453,7 @@ int main(int argc, char** argv) {
       << ",\"burn\":" << burn << ",\"steps\":" << steps << ",\"samples\":" << stored
       << ",\"stop\":\"" << (hit_ess ? "ess" : hit_time ? "time" : "samples") << "\""
       << ",\"walk_seconds\":" << jnum(walk_seconds)
+      << ",\"ess_check_seconds\":" << jnum(ess_check_seconds) << ",\"ess_checks\":" << ess_checks
       << ",\"walk_oracle_calls\":" << jnum(walk_calls)
       << ",\"walk_oracle_seconds\":" << jnum(oracle.total_seconds() - oracle_sec_before)
       << ",\"calls_per_step\":" << jnum(steps ? walk_calls / static_cast<double>(steps) : 0)
@@ -448,7 +475,11 @@ int main(int argc, char** argv) {
       << ",\"distinct_vertices\":" << sep->distinct_vertices() << ",\"atoms_cached\":" << sep->num_atoms() << ",\"atom_evictions\":" << sep->atom_evictions() << ",\"cuts\":" << sep->num_cuts()
       << ",\"degenerate\":" << oracle.num_degenerate()
       << ",\"ess_min\":" << jnum(ess_min) << ",\"ess_median\":" << jnum(ess_med)
-      << ",\"ess_min_per_sec\":" << jnum(walk_seconds > 0 ? ess_min / walk_seconds : 0)
+      << ",\"ess_samples\":" << (stored >= 8 ? smooth_floor(stored) : stored)
+      // ESS is measured on the first ess_samples samples: rate over their share of the walk
+      << ",\"ess_min_per_sec\":" << jnum(walk_seconds > 0 && stored > 0
+             ? ess_min / (walk_seconds * static_cast<double>(stored >= 8 ? smooth_floor(stored) : stored)
+                          / static_cast<double>(stored)) : 0)
       << ",\"max_hull_residual\":" << jnum(max_hull_residual)
       << ",\"out\":\"" << out_path << "\"}";
     std::cout << o.str() << std::endl;
