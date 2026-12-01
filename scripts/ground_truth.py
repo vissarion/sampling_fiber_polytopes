@@ -63,6 +63,8 @@ def main():
         "~/workspace/geomscale/sampling_fiber_polytopes/topcom/src"))
     ap.add_argument("--halfspaces", type=int, default=10)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--volume-only", action="store_true",
+                    help="volume from one convex hull (qhull); no centroid, no halfspaces")
     a = ap.parse_args()
 
     d, pts = read_config(a.config)
@@ -77,6 +79,10 @@ def main():
     x0 = V.mean(axis=0)
     Y = (V - x0) @ U                      # vertices in the chart, n-dim
 
+    if a.volume_only and n >= 2:
+        print(json.dumps({"config": a.config, "d": d, "m": m, "n": n,
+                          "vertices": int(len(V)), "volume_chart": ConvexHull(Y).volume}))
+        return
     if n == 1:
         lo, hi = Y.min(), Y.max()
         vol, cy = hi - lo, np.array([(lo + hi) / 2])

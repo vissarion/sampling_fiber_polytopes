@@ -19,6 +19,7 @@ Usage: configs.py OUTDIR NAME [NAME ...]
   cube-K          vertices of [0,1]^K                     d = K
   prod-KxL        vertices of Delta_K x Delta_L           d = K+L
   cyclic-N-D      (t, t^2, ..., t^D), t = 0..N-1          d = D
+  simplex-M-D     lattice points of M * Delta_D           d = D
   random-M-D-S    M distinct integer points in [-6,6]^D,
                   seed S, all kept (not reduced to convex position)
 """
@@ -157,6 +158,19 @@ def make(name):
             count = math.factorial(L + 1)
         if (K, L) == (2, 2):
             count = 108
+    elif fam == "simplex":
+        # all lattice points of M * Delta_D (the supports of degree-M forms in D+1
+        # variables: A = 3 x Delta_2 is the plane cubics); the vertex symmetric group
+        # acts by permuting the barycentric coordinates (x_1..x_D, M - sum x)
+        M, D = int(parts[1]), int(parts[2])
+        pts = [p for p in itertools.product(range(M + 1), repeat=D) if sum(p) <= M]
+
+        def bary_swap(p, a):
+            b = list(p) + [M - sum(p)]
+            b[a], b[a + 1] = b[a + 1], b[a]
+            return tuple(b[:D])
+        for a in range(D):
+            gens.append(perm_from_map(pts, lambda p, a=a: bary_swap(p, a)))
     elif fam == "cyclic":
         N, D = int(parts[1]), int(parts[2])
         pts = [tuple(t ** e for e in range(1, D + 1)) for t in range(N)]

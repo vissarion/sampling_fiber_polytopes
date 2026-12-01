@@ -25,6 +25,8 @@
 //                 roundsamples/2 random directions and their negatives (no
 //                 walk needed; default 0 -> 20 n directions);
 //                 samples: covariance of a chain of roundsamples steps
+//                 ESS is always measured in the unrounded chart, so chains with
+//                 and without rounding are compared in the same coordinates
 //   eta=1e-6      relative chord tolerance (hit-and-run)
 //   lazy=1 away=1 ablation switches (Tolerances)
 //   maxfw=0 tol=1e-7     iteration budget (0 = max(500, 20 n)) and membership tolerance; tol is
@@ -32,6 +34,10 @@
 //   method=1      1 = Wolfe min-norm point (default), 0 = away-step Frank-Wolfe
 //   warm=1        warm-start Wolfe from the previous query's corral
 //   maxatoms=4096 atom-cache capacity for the lazy step (LRU; 0 = unbounded)
+//   resolve=20000 capped queries (Wolfe cap hit) are rerun with this budget and the
+//                 rerun decides; still undecided = rejected. 0 = old rule (accept)
+//   audit=0       > 0: rerun capped queries with this budget but keep the capped
+//                 answer (counting only; ignored when resolve > 0)
 //   out=FILE      write the samples as GKZ vectors (CSV, m columns)
 //
 // Prints one JSON object on stdout. Progress goes to stderr.
@@ -174,6 +180,8 @@ int main(int argc, char** argv) {
     tol.method = static_cast<int>(a.num("method", 1));
     tol.warm_start = a.num("warm", 1) != 0;
     tol.max_atoms = static_cast<std::size_t>(a.num("maxatoms", 4096));   // 0: unbounded
+    tol.audit_iters = static_cast<int>(a.num("audit", 0));   // > 0: rerun capped queries, count only
+    tol.resolve_iters = static_cast<int>(a.num("resolve", 20000));   // > 0: rerun and use; 0 = accept capped
 
     if (walk_name != "ball" && walk_name != "cdhr" && walk_name != "rdhr") {
         std::cerr << "sample_run: unknown walk " << walk_name << "\n";
@@ -274,6 +282,7 @@ int main(int argc, char** argv) {
     double round_seconds = 0;
     std::size_t round_calls = 0;
     std::vector<double> round_cond;      // condition number of each covariance
+    bool rounded = false;                // set_transform() was called
     for (int r = 0; r < rounds; ++r) {
         const auto t0 = Clock::now();
         const std::size_t c0 = oracle.num_calls();
@@ -327,6 +336,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < n; ++i) z(i) = p[i];
         const VecX z2 = Lc.triangularView<Eigen::Lower>().solve(z);
         sep->set_transform(sep->transform() * Lc);
+        rounded = true;
         for (int i = 0; i < n; ++i) p.set_coord(i, z2(i));
         round_seconds += seconds_since(t0);
         round_calls += oracle.num_calls() - c0;
@@ -334,6 +344,14 @@ int main(int argc, char** argv) {
                      r, round_cond.back(), seconds_since(t0));
         if (walk_name == "ball" && L_given <= 0) tune_L(L / std::sqrt(std::max(1e-300, ev_max)));
     }
+
+    // ESS is always measured in the unrounded chart y = T z: per-coordinate ESS
+    // is not invariant under a linear map, so comparing chains with and without
+    // rounding needs one common frame. T = identity without rounding.
+    const MatX T_ess = sep->transform();
+    auto ess_of = [&](const auto& X) {
+        return rounded ? ess_summary(MatX(T_ess * X)) : ess_summary(X);
+    };
 
     // --- the chain ------------------------------------------------------------------
     const SeparationStats s_before = sep->stats();
@@ -379,7 +397,7 @@ int main(int argc, char** argv) {
             }
             if (target_ess > 0 && stored >= next_check) {
                 const auto t_e = Clock::now();
-                const auto e = ess_summary(S.leftCols(stored));
+                const auto e = ess_of(S.leftCols(stored));
                 ess_check_seconds += seconds_since(t_e);
                 ++ess_checks;
                 next_check = std::max(stored + batch, static_cast<long>(1.05 * static_cast<double>(stored)));
@@ -404,7 +422,7 @@ int main(int argc, char** argv) {
     const double walk_seconds = seconds_since(t_walk) - ess_check_seconds;
     S.conservativeResize(n, stored);
     {
-        const auto e = ess_summary(S);
+        const auto e = ess_of(S);
         ess_min = e.first;
         ess_med = e.second;
     }
@@ -471,6 +489,12 @@ int main(int argc, char** argv) {
       << ",\"fw_inside\":" << jnum(diff(s.fw_inside, s_before.fw_inside))
       << ",\"fw_ambiguous\":" << jnum(diff(s.fw_ambiguous, s_before.fw_ambiguous))
       << ",\"fw_cap_hits\":" << jnum(diff(s.fw_cap_hits, s_before.fw_cap_hits))
+      << ",\"resolve\":" << tol.resolve_iters << ",\"audit\":" << tol.audit_iters
+      << ",\"audit_inside\":" << jnum(diff(s.audit_inside, s_before.audit_inside))
+      << ",\"audit_outside\":" << jnum(diff(s.audit_outside, s_before.audit_outside))
+      << ",\"audit_unresolved\":" << jnum(diff(s.audit_unresolved, s_before.audit_unresolved))
+      << ",\"audit_iters\":" << jnum(diff(s.audit_iters, s_before.audit_iters))
+      << ",\"audit_seconds\":" << jnum(s.audit_seconds - s_before.audit_seconds)
       << ",\"lazy_hits\":" << sep->lazy_hits()
       << ",\"distinct_vertices\":" << sep->distinct_vertices() << ",\"atoms_cached\":" << sep->num_atoms() << ",\"atom_evictions\":" << sep->atom_evictions() << ",\"cuts\":" << sep->num_cuts()
       << ",\"degenerate\":" << oracle.num_degenerate()

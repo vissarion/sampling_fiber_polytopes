@@ -75,7 +75,7 @@ public:
         // be accepted. That is the GLS weak-membership slack the draft's Theorem 8
         // already assumes, and the end-to-end test asserts containment stays at
         // essentially 100%.
-        if (r.verdict != Verdict::Outside) { ++accepted_; return -1; }
+        if (r.verdict != Verdict::Outside && !r.reject) { ++accepted_; return -1; }
         return 0;
     }
 
@@ -186,9 +186,13 @@ private:
             const NT t = near ? hi - NT(0.5) * eta : NT(0.5) * (lo + hi);
             const SeparationResult r = sep_->separate(y + t * w);
             ++chord_queries_;
-            if (r.verdict != Verdict::Outside) {        // same rule as is_in()
+            if (r.verdict != Verdict::Outside && !r.reject) {   // same rule as is_in()
                 lo = t;
                 near = true;
+            } else if (r.reject) {                    // undecided: outside, no cut
+                const NT gap = hi - lo;
+                hi = t;
+                near = (hi - lo) <= NT(0.5) * gap;
             } else {
                 const NT gap = hi - lo;
                 const NT xing = SeparationOracle::cut_ray_bound(

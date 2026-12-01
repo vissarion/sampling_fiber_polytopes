@@ -17,6 +17,9 @@
 #include <secpoly/types.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
+#include <chrono>
 #include <deque>
 #include <limits>
 #include <memory>
@@ -144,8 +147,17 @@ public:
         // --- layer 2: Frank-Wolfe ---------------------------------------------
         ++stats_.fw_queries;
         begin_query();
+        const std::size_t caps_before = stats_.fw_cap_hits;
         res = (tol_.method == 1) ? wolfe_mnp(y_intrinsic, res)
                                  : frank_wolfe(y_intrinsic, x, res);
+        if (tol_.method == 1 && stats_.fw_cap_hits > caps_before) {
+            if (tol_.resolve_iters > 0) {
+                res = rerun_capped(y_intrinsic, tol_.resolve_iters);
+                if (res.verdict == Verdict::Ambiguous) res.reject = true;
+            } else if (tol_.audit_iters > 0) {
+                rerun_capped(y_intrinsic, tol_.audit_iters);   // count only
+            }
+        }
         stats_.fw_iters += static_cast<std::size_t>(res.fw_iterations);
         stats_.fw_iters_max = std::max(stats_.fw_iters_max,
                                        static_cast<std::size_t>(res.fw_iterations));
@@ -327,7 +339,8 @@ private:
             return std::find(S.begin(), S.end(), q) != S.end();
         };
 
-        for (int major = 0; major < tol_.max_fw_iters; ++major) {
+        const int cap = cap_override_ > 0 ? cap_override_ : tol_.max_fw_iters;
+        for (int major = 0; major < cap; ++major) {
             res.fw_iterations = major + 1;
             const NT xx = x.squaredNorm();
             const NT dist = std::sqrt(xx);
@@ -382,6 +395,7 @@ private:
                     res.verdict = Verdict::Outside;
                     res.cut_c = c_used;
                     res.cut_h = cs;
+                    res.distance = dist;     // ||y - x_k||: upper bound on dist(y, Q)
                     return res;
                 }
                 if (in_corral(q) ||
@@ -441,6 +455,59 @@ private:
     /// in-flight corral or active set refers to then carries a stamp >= the
     /// epoch (bootstrap atoms are protected by position), and eviction only
     /// takes atoms with an OLDER stamp, so no live index is ever invalidated.
+    /// Rerun a capped query with a larger budget, count its outcome and return it.
+    SeparationResult rerun_capped(const VecX& y, int iters) const {
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::size_t caps = stats_.fw_cap_hits;
+        cap_override_ = iters;
+        begin_query();
+        const SeparationResult a = wolfe_mnp(y, SeparationResult{});
+        cap_override_ = 0;
+        log_capped(y, a);
+        stats_.fw_cap_hits = caps;            // the rerun is not a production query
+        stats_.audit_iters += static_cast<std::size_t>(a.fw_iterations);
+        if (a.verdict == Verdict::Inside)       ++stats_.audit_inside;
+        else if (a.verdict == Verdict::Outside) ++stats_.audit_outside;
+        else                                    ++stats_.audit_unresolved;
+        stats_.audit_seconds += std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - t0).count();
+        return a;
+    }
+
+    /// Diagnostic (env SECPOLY_CAPLOG=file): one line per capped query after its
+    /// rerun, distances in the current (rounded) chart:
+    ///   verdict  upper  lower  depth
+    /// OUTSIDE: dist(y,Q) in [lower, upper] (lower from the separating cut, upper =
+    /// distance to the last iterate, a point of Q). INSIDE: depth(y) <= depth, the
+    /// distance to the nearest cached supporting halfspace. UNDECIDED: upper only.
+    void log_capped(const VecX& y, const SeparationResult& a) const {
+        static std::FILE* f = [] {
+            const char* p = std::getenv("SECPOLY_CAPLOG");
+            return p ? std::fopen(p, "w") : nullptr;
+        }();
+        if (!f) return;
+        const VecX x = to_ambient(y);
+        auto zgrad_norm = [&](const IVec& c) {
+            VecX ca(static_cast<Eigen::Index>(c.size()));
+            for (std::size_t i = 0; i < c.size(); ++i)
+                ca(static_cast<Eigen::Index>(i)) = static_cast<NT>(c[i]);
+            return (T_.transpose() * (hull_.U().transpose() * ca)).norm();
+        };
+        NT lower = 0, depth = std::numeric_limits<NT>::infinity();
+        if (a.verdict == Verdict::Outside) {
+            lower = (mixed_dot(a.cut_c, x) - static_cast<NT>(a.cut_h)) / zgrad_norm(a.cut_c);
+        } else {
+            for (const auto& hs : cuts_) {
+                const NT g = zgrad_norm(hs.c);
+                if (g > 0) depth = std::min(depth, (static_cast<NT>(hs.h) - mixed_dot(hs.c, x)) / g);
+            }
+        }
+        std::fprintf(f, "%c %.6g %.6g %.6g\n",
+                     a.verdict == Verdict::Inside ? 'I' : a.verdict == Verdict::Outside ? 'O' : 'U',
+                     a.distance, lower, depth);
+        std::fflush(f);
+    }
+
     void begin_query() const {
         epoch_ = ++clock_;
         for (int i : last_S_) touch(i);
@@ -736,6 +803,7 @@ private:
     mutable std::vector<std::uint64_t> used_;                     // LRU stamp per slot
     mutable std::unordered_set<std::uint64_t> seen_;              // hashes of all vertices met
     mutable std::uint64_t clock_ = 0;
+    mutable int cap_override_ = 0;                                // > 0 during a cap audit
     mutable std::uint64_t epoch_ = 0;                             // clock at query start
     mutable std::size_t evictions_ = 0;
     mutable SeparationStats stats_;

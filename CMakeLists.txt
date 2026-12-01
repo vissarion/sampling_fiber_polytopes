@@ -43,9 +43,17 @@ target_link_libraries(secpoly_core INTERFACE secpoly::eigen)
 add_executable(gkz_query tools/gkz_query.cpp)
 target_link_libraries(gkz_query PRIVATE secpoly_optoracle)
 
+# membership_query: batch membership queries via the separation oracle.
+add_executable(membership_query tools/membership_query.cpp)
+target_link_libraries(membership_query PRIVATE secpoly_optoracle secpoly_core)
+
 # sample_run: one instrumented chain, the driver of EXPERIMENTS_PLAN.md.
 add_executable(sample_run tools/sample_run.cpp)
 target_link_libraries(sample_run PRIVATE secpoly_optoracle secpoly_core)
+
+# volume_run: one volume estimate (volesti cooling balls) via the separation oracle.
+add_executable(volume_run tools/volume_run.cpp)
+target_link_libraries(volume_run PRIVATE secpoly_optoracle secpoly_core)
 
 enable_testing()
 add_subdirectory(test)

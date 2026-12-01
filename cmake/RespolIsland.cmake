@@ -43,12 +43,20 @@ set(RESPOL_INCLUDE_DIRS
     ${RESPOL_ROOT}/external/spatial_sorting/include
     ${RESPOL_ROOT}/external/triangulation/include)
 
+# The determinant hash persists across oracle calls and was unbounded: on
+# Delta_5 x Delta_5 (m = 36, d = 10) it grew by ~165 MB per call (3.4 GB after
+# 21 calls), which got long runs OOM-killed. respol's own cap clears it once it
+# holds SECPOLY_DET_CACHE_MAX determinants (respol's default is 10^6).
+set(SECPOLY_DET_CACHE_MAX 1000000 CACHE STRING
+    "clear respol's determinant hash once it holds this many determinants")
 set(RESPOL_COMPILE_DEFS
     USE_HACKED_KERNEL_ORIENTATION
     USE_HACKED_GAUSSIAN_ELIMINATION
     USE_HASHED_DETERMINANTS
     USE_SORTED_INDICES
     USE_ONLY_CAYLEY_DET_HASH
+    USE_CLEAR_DET_HASH
+    CLEAR_DET_NUMBER=${SECPOLY_DET_CACHE_MAX}
     COMPUTE_VOL)
 
 # Apply the respol island settings to a target. All PRIVATE: nothing about CGAL,

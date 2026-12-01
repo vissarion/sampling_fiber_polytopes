@@ -334,9 +334,13 @@ separation test is unchanged: every oracle answer is tested exactly (§4.3), so 
 unconditional proof. On the 30-gon: 0 capped and 0 ambiguous queries, about 50–100 iterations each.
 
 Two details matter:
-- **The lazy rule** is the one of §4.8: a cached atom replaces an oracle call only if it also shows
-  that no hyperplane with the current normal can separate y. Using any improving cached atom instead
-  makes far-outside points (the ball walk's step-size tuning) grind through the whole cache.
+- **The lazy rule** is Wolfe's major-cycle condition, not the stricter rule of away-step FW. With
+  x the iterate and γ = y − x, MNP takes the cached atom q (outside the corral) that maximizes γᵀq,
+  and uses it whenever γᵀq > γᵀx, i.e. whenever it improves the iterate; it calls the oracle only when
+  no cached atom does. Away-step FW (`method = 0`) uses a cached atom only if γᵀq ≥ γᵀy, i.e. only if
+  it also shows that no hyperplane with normal γ can separate y. In both, OUTSIDE still requires a
+  genuine oracle answer, so the rule affects the number of oracle calls, never correctness.
+  (Corrected 2026-11-19: this item used to state the FW rule for MNP.)
 - **The tolerance is relative**: `membership_tol` is multiplied by the body's scale (the largest
   distance of a bootstrap vertex from the chart origin), so it means the same for the 30-gon, whose
   GKZ coordinates are in the thousands, as for A = {1,2,4,6}.

@@ -36,6 +36,10 @@ struct SeparationResult {
 
     int    oracle_calls = 0;
     int    fw_iterations = 0;
+
+    /// Set when a capped query stayed undecided after the resolve rerun
+    /// (Tolerances::resolve_iters): callers must treat it as OUTSIDE, with no cut.
+    bool   reject = false;
 };
 
 struct Tolerances {
@@ -82,6 +86,21 @@ struct Tolerances {
     /// atoms and the atoms of the current corral are never evicted. Eviction only
     /// loses a shortcut, never correctness: every cached atom is a genuine vertex.
     std::size_t max_atoms = 4096;
+
+    /// Cap audit (review of 30 Nov 2026): if > 0, every minimum-norm-point query
+    /// that exhausts max_fw_iters is run again with this larger budget, and the
+    /// outcome is counted (SeparationStats::audit_*). The chain still receives the
+    /// ORIGINAL capped answer, so it behaves as a production run; the rerun only
+    /// adds vertices and cuts to the caches, which is valid information.
+    int audit_iters = 0;
+
+    /// Resolve capped queries (decision of 1 Dec 2026, after the cap audit found 70%
+    /// of accepted capped queries outside Sigma(A)): if > 0, a minimum-norm-point
+    /// query that exhausts max_fw_iters is run again with this budget and the
+    /// rerun's verdict is returned; if it is still undecided the query is REJECTED
+    /// (SeparationResult::reject). 0 restores the old rule (capped = accepted).
+    /// Takes precedence over audit_iters.
+    int resolve_iters = 20000;
 };
 
 /// Counters of one SeparationOracle, cumulative over all queries.
@@ -96,6 +115,10 @@ struct SeparationStats {
     std::size_t fw_inside   = 0;
     std::size_t fw_ambiguous = 0; ///< includes iteration-cap hits
     std::size_t fw_cap_hits = 0;  ///< queries that exhausted max_fw_iters
+    // reruns of capped queries (Tolerances::resolve_iters or audit_iters)
+    std::size_t audit_inside = 0, audit_outside = 0, audit_unresolved = 0;
+    std::size_t audit_iters = 0;  ///< iterations of the reruns, summed
+    double audit_seconds = 0;     ///< wall time of the reruns
 };
 
 }  // namespace secpoly
