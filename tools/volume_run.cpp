@@ -10,6 +10,7 @@
 //   wlen=20       walk steps between the points volesti uses
 //   L=0           ball-walk radius; 0 = tune it in a pilot to acceptance 0.2-0.5
 //   eps=0.1       target relative error of volesti's estimator
+//   hrep=FILE     baseline only: explicit inequalities instead of the oracle (see sample_run)
 //   winlen=300    volesti's convergence window (cooling_ball_parameters)
 //   seed=1
 //   round=1       rounding rounds (vertex covariance, as sample_run roundmode=vertices)
@@ -272,6 +273,8 @@ int main(int argc, char** argv) {
     const std::size_t boot_calls = oracle.num_calls();
     if (tol.max_fw_iters <= 0) tol.max_fw_iters = std::max(500, 20 * n);
     auto sep = std::make_shared<SeparationOracle>(&oracle, hull, boot, tol);
+    const std::string hrep_path = get("hrep", "");
+    if (!hrep_path.empty()) sep->set_explicit_halfspaces(read_halfspaces(hrep_path, m));
     Body body(sep, boot.rho_simp);
     body.set_chord_tolerance(num("eta", 1e-6));
 
@@ -413,6 +416,7 @@ int main(int argc, char** argv) {
       << ",\"seed\":" << seed << ",\"rounds\":" << round_cond.size()
       << ",\"centre\":\"" << centre_mode << "\""
       << ",\"maxfw\":" << tol.max_fw_iters << ",\"tol\":" << jnum(tol.membership_tol)
+      << ",\"hrep\":\"" << hrep_path << "\",\"hrep_rows\":" << sep->num_explicit_halfspaces()
       << ",\"ok\":" << (ok ? "true" : "false")
       << ",\"log_vol_z\":" << jnum(log_vol_z) << ",\"log_det_T\":" << jnum(log_det_T)
       << ",\"log_vol_chart\":" << jnum(ok ? log_vol_z + log_det_T : NAN)

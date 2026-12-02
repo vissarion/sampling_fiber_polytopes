@@ -26,8 +26,40 @@
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace secpoly {
+
+/// Read an explicit inequality description for set_explicit_halfspaces: one
+/// inequality per line, "h c_1 ... c_m" meaning c . x <= h (integers; # starts a
+/// comment). Throws on a malformed file.
+inline std::vector<std::pair<IVec, long long>> read_halfspaces(const std::string& path, int m) {
+    std::FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) throw std::runtime_error("cannot open " + path);
+    std::vector<std::pair<IVec, long long>> out;
+    char buf[1 << 16];
+    while (std::fgets(buf, sizeof buf, f)) {
+        std::string line(buf);
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) line.erase(hash);
+        std::istringstream in(line);
+        long long h;
+        if (!(in >> h)) continue;
+        IVec c(static_cast<std::size_t>(m));
+        for (int i = 0; i < m; ++i)
+            if (!(in >> c[static_cast<std::size_t>(i)])) {
+                std::fclose(f);
+                throw std::runtime_error("short inequality line in " + path);
+            }
+        out.emplace_back(std::move(c), h);
+    }
+    std::fclose(f);
+    return out;
+}
 
 class SeparationOracle {
 public:
@@ -105,11 +137,36 @@ public:
     const AffineHull& hull() const { return hull_; }
     NT rho_simp() const { return boot_.rho_simp; }
 
+    /// Baseline for comparison only: decide membership by an explicitly given
+    /// inequality description {x : c_k . x <= h_k} of Sigma(A) in ambient GKZ
+    /// coordinates (the affine-hull equations are implicit in the chart). When
+    /// set, separate() tests these inequalities and nothing else: no box, no
+    /// cached cuts, no Frank-Wolfe and no oracle calls.
+    void set_explicit_halfspaces(const std::vector<std::pair<IVec, long long>>& hs) {
+        explicit_.clear();
+        for (const auto& [c, h] : hs) explicit_.push_back({c, h});
+    }
+    std::size_t num_explicit_halfspaces() const { return explicit_.size(); }
+
     /// Decide whether the intrinsic point y lies in Q = {y : x0 + Uy in Sigma(A)}.
     SeparationResult separate(const VecX& y_intrinsic) const {
         SeparationResult res;
         ++stats_.queries;
         const VecX x = to_ambient(y_intrinsic);
+
+        // --- explicit inequality description (baseline only) --------------------
+        if (!explicit_.empty()) {
+            for (const auto& hs : explicit_) {
+                if (mixed_dot(hs.c, x) > static_cast<NT>(hs.h)) {
+                    res.verdict = Verdict::Outside;
+                    res.cut_c = hs.c;
+                    res.cut_h = hs.h;
+                    return res;
+                }
+            }
+            res.verdict = Verdict::Inside;
+            return res;
+        }
 
         // --- layer 0: ambient box, free ---------------------------------------
         // Every GKZ coordinate lies in [0, V_norm] (draft Lemma 6), so a point
@@ -783,6 +840,8 @@ private:
     }
 
     static constexpr std::size_t kMaxCuts = 4096;
+
+    std::vector<Halfspace> explicit_;   ///< set_explicit_halfspaces (baseline only)
 
     const SecondaryOptOracle* oracle_;
     AffineHull hull_;

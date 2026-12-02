@@ -36,6 +36,9 @@
 //   maxatoms=4096 atom-cache capacity for the lazy step (LRU; 0 = unbounded)
 //   resolve=20000 capped queries (Wolfe cap hit) are rerun with this budget and the
 //                 rerun decides; still undecided = rejected. 0 = old rule (accept)
+//   hrep=FILE     baseline only: decide membership by the explicit inequalities in FILE
+//                 ("h c_1 ... c_m" per line, c . x <= h in GKZ coordinates) instead of
+//                 the oracle-based separation; bootstrap and rounding still use the oracle
 //   audit=0       > 0: rerun capped queries with this budget but keep the capped
 //                 answer (counting only; ignored when resolve > 0)
 //   out=FILE      write the samples as GKZ vectors (CSV, m columns)
@@ -206,6 +209,8 @@ int main(int argc, char** argv) {
     // with n (pilot: caps at n = 58 with 500)
     if (tol.max_fw_iters <= 0) tol.max_fw_iters = std::max(500, 20 * n);
     auto sep = std::make_shared<SeparationOracle>(&oracle, hull, boot, tol);
+    const std::string hrep_path = a.get("hrep", "");
+    if (!hrep_path.empty()) sep->set_explicit_halfspaces(read_halfspaces(hrep_path, m));
     Body body(sep, boot.rho_simp);
     body.set_chord_tolerance(eta);
 
@@ -458,6 +463,7 @@ int main(int argc, char** argv) {
       << ",\"walk\":\"" << walk_name << "\",\"L\":" << jnum(L) << ",\"wlen\":" << wlen
       << ",\"eta\":" << jnum(eta) << ",\"lazy\":" << tol.lazy << ",\"away\":" << tol.away_steps
       << ",\"method\":" << tol.method << ",\"warm\":" << tol.warm_start << ",\"maxatoms\":" << tol.max_atoms << ",\"maxfw\":" << tol.max_fw_iters << ",\"tol\":" << jnum(tol.membership_tol)
+      << ",\"hrep\":\"" << hrep_path << "\",\"hrep_rows\":" << sep->num_explicit_halfspaces()
       << ",\"seed\":" << seed << ",\"start\":\"" << start_mode << "\""
       << ",\"boot_seconds\":" << jnum(boot_seconds) << ",\"boot_calls\":" << boot_calls
       << ",\"boot_oracle_seconds\":" << jnum(boot_oracle_seconds)
