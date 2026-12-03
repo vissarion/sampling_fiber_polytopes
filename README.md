@@ -1,4 +1,4 @@
-# sampling_secondary
+# Sampling secondary polytopes
 
 `sampling_secondary` is a `C++` library for sampling from the secondary polytope
 `Sigma(A)` of a point configuration `A` in `R^d`. The vertices of `Sigma(A)` are the regular
